@@ -374,6 +374,8 @@
         $('total').textContent = '0';
         $('modelUsed').textContent = MODEL_LABELS[selectedModel];
       }
+
+      // Listener for buttons that allows use to select a model. selectedModel is saved as a string equal to the button name.
       for (const name of Object.keys(buttons)) buttons[name].addEventListener('click', () => {
         if (running) return;
         selectedModel = name;
@@ -511,6 +513,8 @@
           }, 50);
         });
       }
+
+      // Loads the AI model
       async function getSession(model) {
         if (sessions.has(model)) return sessions.get(model);
         const path = MODEL_PATHS[model];
@@ -539,6 +543,7 @@
         };
       }
 
+      // Creates tensor from image
       function prepareTensor(img, w, h) {
         // Letterbox image: preserve proportions, add centered gray padding.
         const ratio = Math.min(w / img.naturalWidth, h / img.naturalHeight);
@@ -546,6 +551,8 @@
           rh = Math.max(1, Math.round(img.naturalHeight * ratio));
         const dx = Math.floor((w - rw) / 2),
           dy = Math.floor((h - rh) / 2);
+
+        // Create canvas
         const cv = document.createElement('canvas');
         cv.width = w;
         cv.height = h;
@@ -555,6 +562,8 @@
         ctx.fillStyle = 'rgb(114,114,114)';
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, dx, dy, rw, rh);
+
+        // Get RGB values from canvas for tensor
         const rgba = ctx.getImageData(0, 0, w, h).data;
         const plane = w * h;
         const chw = new Float32Array(plane * 3);
@@ -597,6 +606,7 @@
         return selected;
       }
 
+      // Takes output from AI and converts it to data that is easier to use
       function decodeOutput(outputs, prep, img) {
         const tensors = Object.values(outputs);
         if (!tensors.length) throw Error('Model returned no output.');
@@ -698,18 +708,34 @@
         }
         return suppress(detections);
       }
-      
+
+      // Begin counting plants. This is the section of code where the AI model is called.
       $('countButton').addEventListener('click', async () => {
+
+        // Don't count if already running or no images uploaded
         if (running || !files.length) return;
+
+        // Begin running
         running = true;
+
+        // Disable buttons that would interrupt counting
         $('countButton').disabled = true;
         $('clearButton').disabled = true;
+
+        // Disable selection of a different AI model
         for (const b of Object.values(buttons)) b.disabled = true;
+
+        // Clear previous counting information
         resetResults();
         let total = 0,
           successes = 0;
+
+        // Try running model
         try {
+          // Cannot access model
           if (typeof ort === 'undefined') throw Error('ONNX Runtime did not load. Check internet access and try again.');
+
+          // Initialize variables
           const model = selectedModel;
           const session = await getSession(model);
           const {
@@ -717,34 +743,60 @@
             w,
             h
           } = getInputSize(session);
+
+          // Loop through each image
           for (let i = 0; i < files.length; i++) {
             const item = files[i];
             status(`${MODEL_LABELS[model]}: processing image ${i+1} of ${files.length} — ${item.file.name}`);
+
+            // Try to process individual image
             try {
+              // Load image
               const img = await loadImageReady(item);
+              
+              // Create tensor from image
               const prep = prepareTensor(img, w, h);
+              
+              // Pass tensor into AI and get results
               const outputs = await session.run({
                 [name]: prep.tensor
               });
+
+              // Convert AI output into detections
               const detections = decodeOutput(outputs, prep, img);
+
+              // Save count of detections to individual file and also increase total
               item.count = detections.length;
               total += item.count;
               successes++;
-              item.countElement.textContent = `${item.count} plant${item.count===1?'':'s'}`;
+
+              // Draw bounding boxes on image
               drawPreview(item, detections);
+
+              // Update text
               $('total').textContent = String(total);
+              item.countElement.textContent = `${item.count} plant${item.count===1?'':'s'}`;
+
+              // Error for individual image
             } catch (e) {
               item.countElement.textContent = 'Error';
               console.error('Image inference failed:', item.file.name, e);
               status(`${item.file.name}: ${e.message}`, true)
             }
           }
+          // End of loop
+
+          // Only individual errors, if any. Display information.
           $('modelUsed').textContent = `${MODEL_LABELS[model]} · ${successes}/${files.length} images processed`;
           if (successes === files.length) status(`Finished. ${total} plants detected across ${successes} image(s).`);
           else status(`Finished with errors: ${successes}/${files.length} processed. Open browser Console (F12) for details.`, true);
+
+          // Error for entire process
         } catch (e) {
           console.error('Model failed:', e);
           status(`Could not run ${MODEL_LABELS[selectedModel]}: ${e.message}. Verify the ONNX path and model format.`, true)
+
+          // Reenable buttons
         } finally {
           running = false;
           $('countButton').disabled = !files.length;
@@ -752,6 +804,7 @@
           for (const b of Object.values(buttons)) b.disabled = false
         }
       });
+      // Refresh buttons now they are reenabled
       refreshButtons();
     </script>
   </body>
